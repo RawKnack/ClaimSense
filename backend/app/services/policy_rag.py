@@ -114,59 +114,10 @@ def seed_policy_embeddings(db: Session) -> None:
         logger.warning("Failed to seed policy embeddings: %s", exc)
 
 
-class GeminiEmbeddingModel:
-    def __init__(self, api_key: str):
-        self.api_key = api_key.strip()
-
-    def encode(self, text: str) -> list[float]:
-        import httpx
-        key = self.api_key
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent?key={key}"
-        try:
-            logger.info("Calling Google Gemini Embedding API (gemini-embedding-001, 768d)...")
-            response = httpx.post(
-                url,
-                json={
-                    "content": {"parts": [{"text": text}]},
-                    "outputDimensionality": 768,
-                },
-                timeout=15.0,
-            )
-            if response.status_code == 200:
-                data = response.json()
-                if "embedding" in data and "values" in data["embedding"]:
-                    return data["embedding"]["values"]
-            logger.warning("Gemini Embedding API returned status %d: %s", response.status_code, response.text[:200])
-        except Exception as exc:
-            logger.warning("Gemini Embedding API call failed: %s", exc)
-
-        raise RuntimeError("Failed to generate embedding via Gemini API")
-
-
 @lru_cache
 def get_embedding_model():
-    import sys
-    mode = os.environ.get("EMBEDDING_MODE", "unified").lower()
-    sys.stderr.write(f"--- get_embedding_model: mode={mode} ---\n")
-    sys.stderr.flush()
-
-    settings = get_settings()
-    api_key = (
-        settings.gemini_api_key
-        or settings.google_vision_api_key
-        or settings.openai_api_key
-        or os.environ.get("GEMINI_API_KEY")
-        or ""
-    ).strip()
-
-    if api_key:
-        sys.stderr.write("--- Using GeminiEmbeddingModel (gemini-embedding-001, 768 dimensions) ---\n")
-        sys.stderr.flush()
-        return GeminiEmbeddingModel(api_key)
-
-    sys.stderr.write("--- Loading SentenceTransformer locally (all-mpnet-base-v2, 768 dimensions) ---\n")
-    sys.stderr.flush()
     from sentence_transformers import SentenceTransformer
+
     logger.info("Loading SentenceTransformer('all-mpnet-base-v2') locally...")
     return SentenceTransformer("all-mpnet-base-v2")
 

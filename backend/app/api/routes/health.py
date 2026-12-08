@@ -36,7 +36,6 @@ def check_keys(
     settings: Settings = Depends(get_app_settings),
 ):
     return {
-        "openai_api_key": settings.openai_api_key,
-        "gemini_api_key": settings.gemini_api_key,
-        "google_vision_api_key": settings.google_vision_api_key,
+        "groq_api_key_configured": bool((settings.groq_api_key or "").strip()),
+        "llm_model": settings.llm_model,
     }

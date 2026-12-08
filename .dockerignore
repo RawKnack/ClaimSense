@@ -1,0 +1,29 @@
+# Virtual environments
+.venv/
+venv/
+env/
+backend/.venv/
+backend/venv/
+
+# Python caches
+**/__pycache__/
+**/*.pyc
+**/*.pyo
+**/*.pyd
+.pytest_cache/
+
+# Local env files & uploads
+.env
+.env.local
+backend/.env
+frontend/.env.local
+backend/uploads/
+uploads/
+
+# Node.js build outputs
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+
+# VCS
+.git/

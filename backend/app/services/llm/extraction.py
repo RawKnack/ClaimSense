@@ -84,7 +84,7 @@ def _heuristic_extract(doc_type: str, text: str) -> dict[str, Any]:
     return result
 
 
-def _openai_extract(doc_type: str, text: str, settings: Settings) -> dict[str, Any]:
+def _groq_extract(doc_type: str, text: str, settings: Settings) -> dict[str, Any]:
     client, model = get_llm_client_and_model(settings)
     if not client or not model:
         raise ValueError("No valid LLM client or model resolved.")
@@ -147,7 +147,7 @@ def extract_from_ocr(
             return doc_type, None
         try:
             if has_api_key:
-                parsed = _openai_extract(doc_type, text, settings)
+                parsed = _groq_extract(doc_type, text, settings)
             else:
                 parsed = _heuristic_extract(doc_type, text)
         except Exception as exc:

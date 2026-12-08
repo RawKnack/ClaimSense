@@ -2,6 +2,7 @@ services:
   - type: web
     name: claimsense-backend
     env: docker
+    region: oregon
     dockerfilePath: backend/Dockerfile
     dockerContext: .
     plan: free
@@ -14,10 +15,13 @@ services:
         value: uploads
       - key: DEBUG
         value: "false"
-      - key: OPENAI_API_KEY
+      - key: GROQ_API_KEY
         sync: false
+      - key: LLM_MODEL
+        value: llama-3.3-70b-versatile
 
 databases:
   - name: claimsense-db
+    region: oregon
     plan: free
     postgresMajorVersion: "16"

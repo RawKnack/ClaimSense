@@ -1,4 +1,4 @@
-"""OCR: PyTesseract + OpenCV; Google Vision fallback when confidence is low."""
+"""OCR: PyTesseract + OpenCV + PyMuPDF."""
 
 from __future__ import annotations
 
@@ -107,35 +107,6 @@ def _tesseract_page(image_bgr: Any, settings: Settings) -> dict[str, Any]:
         text = pytesseract.image_to_string(processed).strip()
 
     return {"text": text, "confidence": round(avg_conf, 3), "engine": "tesseract"}
-
-
-def _google_vision_page(image_bgr: Any, settings: Settings) -> dict[str, Any]:
-    import base64
-
-    import cv2
-    import httpx
-
-    _, buf = cv2.imencode(".png", image_bgr)
-    payload = {
-        "requests": [
-            {
-                "image": {"content": base64.b64encode(buf).decode("utf-8")},
-                "features": [{"type": "DOCUMENT_TEXT_DETECTION"}],
-            }
-        ]
-    }
-    url = (
-        f"https://vision.googleapis.com/v1/images:annotate"
-        f"?key={settings.google_vision_api_key}"
-    )
-    resp = httpx.post(url, json=payload, timeout=3.0)
-    resp.raise_for_status()
-    result = resp.json()["responses"][0]
-    if "error" in result:
-        raise RuntimeError(result["error"].get("message", "Vision API error"))
-    annotation = result.get("fullTextAnnotation", {})
-    text = annotation.get("text", "").strip()
-    return {"text": text, "confidence": 0.85, "engine": "google_vision"}
 
 
 def ocr_file(file_path: str | Path, settings: Settings | None = None) -> dict[str, Any]:
