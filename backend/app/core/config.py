@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     adjudication_rules_path: Path = PROJECT_ROOT / "adjudication_rules.md"
 
     groq_api_key: str | None = None
-    llm_model: str = "llama-3.3-70b-versatile"
+    llm_model: str = "openai/gpt-oss-120b"
     ocr_confidence_fallback_threshold: float = 0.60
     llm_reasoning_confidence_threshold: float = 0.70
 
