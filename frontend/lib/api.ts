@@ -58,3 +58,14 @@ export async function getClaim(claimId: string): Promise<ClaimStatus> {
   }
   return res.json();
 }
+
+export async function retryClaimAdjudication(claimId: string): Promise<Decision> {
+  const res = await fetch(`${API_BASE}/claims/${claimId}/adjudicate-sync`, {
+    method: "POST",
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail ?? res.statusText);
+  }
+  return res.json();
+}

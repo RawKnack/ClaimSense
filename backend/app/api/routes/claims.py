@@ -316,10 +316,15 @@ def adjudicate_sync(
 
     structured = None
     if claim.metadata_extra:
-        structured = claim.metadata_extra.get("structured_documents") or claim.metadata_extra
+        structured = claim.metadata_extra.get("structured_documents") or (
+            claim.metadata_extra if "documents" in claim.metadata_extra else None
+        )
 
     try:
-        payload = adjudicate_claim(db, claim, structured_documents=structured)
+        if claim.document_paths and not structured:
+            payload = process_claim(str(claim.id))
+        else:
+            payload = adjudicate_claim(db, claim, structured_documents=structured)
     except Exception as exc:
         raise HTTPException(
             status_code=500,

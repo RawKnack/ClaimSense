@@ -1,14 +1,14 @@
-"""RAG over policy terms + adjudication rules (not claim history)."""
+"""Lightweight policy RAG over policy terms + adjudication rules."""
 
 from __future__ import annotations
 
 import json
 import logging
+import math
 import re
-import os
+from collections import Counter
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
 
 from app.core.config import get_settings
 
@@ -22,11 +22,12 @@ class PolicyChunk:
     chunk_id: str
     source: str
     text: str
+    tokens: list[str]
     keywords: set[str]
 
 
-def _tokenize(text: str) -> set[str]:
-    return {w.lower() for w in re.findall(r"[a-zA-Z]{3,}", text)}
+def _tokenize(text: str) -> list[str]:
+    return [w.lower() for w in re.findall(r"[a-zA-Z0-9]{2,}", text)]
 
 
 def _chunk_text(source: str, text: str, prefix: str) -> list[PolicyChunk]:
@@ -36,13 +37,14 @@ def _chunk_text(source: str, text: str, prefix: str) -> list[PolicyChunk]:
         segment = " ".join(words[i : i + CHUNK_SIZE // 4])
         if len(segment) < 40:
             continue
-        chunk_id = f"{prefix}_{len(chunks)}"
+        tokens = _tokenize(segment)
         chunks.append(
             PolicyChunk(
-                chunk_id=chunk_id,
+                chunk_id=f"{prefix}_{len(chunks)}",
                 source=source,
                 text=segment,
-                keywords=_tokenize(segment),
+                tokens=tokens,
+                keywords=set(tokens),
             )
         )
     return chunks
@@ -53,133 +55,49 @@ def load_policy_chunks() -> list[PolicyChunk]:
     settings = get_settings()
     chunks: list[PolicyChunk] = []
 
-    policy_path = settings.policy_terms_path
-    if policy_path.exists():
-        policy_json = json.loads(policy_path.read_text(encoding="utf-8"))
-        policy_text = json.dumps(policy_json, indent=2)
-        chunks.extend(_chunk_text("policy_terms.json", policy_text, "policy"))
+    if settings.policy_terms_path.exists():
+        policy_json = json.loads(settings.policy_terms_path.read_text(encoding="utf-8"))
+        chunks.extend(_chunk_text("policy_terms.json", json.dumps(policy_json, indent=2), "policy"))
 
-    rules_path = settings.adjudication_rules_path
-    if rules_path.exists():
-        rules_text = rules_path.read_text(encoding="utf-8")
+    if settings.adjudication_rules_path.exists():
+        rules_text = settings.adjudication_rules_path.read_text(encoding="utf-8")
         chunks.extend(_chunk_text("adjudication_rules.md", rules_text, "rules"))
 
     logger.info("Loaded %s policy RAG chunks", len(chunks))
     return chunks
 
 
-def seed_policy_embeddings(db: Session) -> None:
-    """Generate and store vector embeddings for all policy chunks in PostgreSQL."""
-    if os.environ.get("DISABLE_EMBEDDINGS", "").lower() == "true" or os.environ.get("EMBEDDING_MODE", "").lower() == "disabled":
-        logger.info("Semantic embeddings are disabled. Skipping seeding.")
-        return
-
-    try:
-        from app.db.models import PolicyEmbedding
-        chunks = load_policy_chunks()
-        if not chunks:
-            logger.warning("No policy chunks loaded to seed.")
-            return
-
-        # Find existing chunk IDs in the database
-        existing_ids = {r[0] for r in db.query(PolicyEmbedding.chunk_id).all()}
-
-        to_insert = []
-        model = None
-        for chunk in chunks:
-            if chunk.chunk_id not in existing_ids:
-                if model is None:
-                    logger.info("Initializing embedding model for seeding...")
-                    model = get_embedding_model()
-                logger.info("Embedding chunk %s...", chunk.chunk_id)
-                vector = model.encode(chunk.text)
-                if hasattr(vector, "tolist"):
-                    vector = vector.tolist()
-                to_insert.append(
-                    PolicyEmbedding(
-                        chunk_id=chunk.chunk_id,
-                        source=chunk.source,
-                        text=chunk.text,
-                        embedding=vector,
-                    )
-                )
-
-        if to_insert:
-            db.add_all(to_insert)
-            db.commit()
-            logger.info("Successfully seeded %d policy embeddings to database.", len(to_insert))
-        else:
-            logger.info("All policy embeddings are already up to date in database.")
-    except Exception as exc:
-        logger.warning("Failed to seed policy embeddings: %s", exc)
-
-
-@lru_cache
-def get_embedding_model():
-    from sentence_transformers import SentenceTransformer
-
-    logger.info("Loading SentenceTransformer('all-mpnet-base-v2') locally...")
-    return SentenceTransformer("all-mpnet-base-v2")
-
-
 def retrieve_policy_context(
     diagnosis: str | None = None,
     treatment: str | None = None,
     top_k: int = 3,
-    db: Session | None = None,
+    db=None,
 ) -> list[dict[str, str]]:
-    """Retrieve policy context using semantic vector search or fallback keyword overlap."""
+    """Retrieve policy context using lightweight BM25-style scoring (no heavy ML weights)."""
     query_text = f"{diagnosis or ''} {treatment or ''}".strip()
-    if not query_text:
+    query_tokens = set(_tokenize(query_text))
+    chunks = load_policy_chunks()
+    if not query_tokens or not chunks:
         return []
 
-    # Try vector similarity retrieval using pgvector in PostgreSQL
-    if db is not None and os.environ.get("DISABLE_EMBEDDINGS", "").lower() != "true" and os.environ.get("EMBEDDING_MODE", "").lower() != "disabled":
-        try:
-            from sqlalchemy import inspect
-            inspector = inspect(db.bind)
-            if inspector.has_table("policy_embeddings"):
-                from app.db.models import PolicyEmbedding
-                
-                # Self-healing: Seed on first search request since internet is blocked during startup scan
-                try:
-                    if db.query(PolicyEmbedding).count() == 0:
-                        logger.info("Embeddings table is empty. Running on-demand seeding...")
-                        seed_policy_embeddings(db)
-                except Exception as seed_err:
-                    logger.warning("On-demand seeding check failed: %s", seed_err)
-
-                model = get_embedding_model()
-                query_vector = model.encode(query_text)
-                if hasattr(query_vector, "tolist"):
-                    query_vector = query_vector.tolist()
-                
-                # Query top_k nearest neighbors by cosine distance
-                results = (
-                    db.query(PolicyEmbedding)
-                    .order_by(PolicyEmbedding.embedding.cosine_distance(query_vector))
-                    .limit(top_k)
-                    .all()
-                )
-                if results:
-                    logger.info("Successfully retrieved %d chunks via vector search.", len(results))
-                    return [
-                        {"chunk_id": r.chunk_id, "source": r.source, "text": r.text}
-                        for r in results
-                    ]
-        except Exception as exc:
-            logger.warning("Vector retrieval failed, falling back to keyword overlap: %s", exc)
-
-    # Fallback: Keyword overlap retrieval
-    query_tokens = _tokenize(query_text)
-    if not query_tokens:
-        return []
+    n_docs = len(chunks)
+    avg_len = sum(len(c.tokens) for c in chunks) / max(n_docs, 1)
+    df = Counter(tok for c in chunks for tok in c.keywords if tok in query_tokens)
 
     scored: list[tuple[float, PolicyChunk]] = []
-    for chunk in load_policy_chunks():
-        overlap = len(query_tokens & chunk.keywords)
-        if overlap > 0:
-            scored.append((overlap / max(len(query_tokens), 1), chunk))
+    k1, b = 1.5, 0.75
+    for chunk in chunks:
+        tf = Counter(chunk.tokens)
+        dl = len(chunk.tokens) or 1
+        score = 0.0
+        for tok in query_tokens:
+            if tok not in tf:
+                continue
+            idf = math.log((n_docs - df[tok] + 0.5) / (df[tok] + 0.5) + 1.0)
+            freq = tf[tok]
+            score += idf * (freq * (k1 + 1)) / (freq + k1 * (1 - b + b * dl / avg_len))
+        if score > 0:
+            scored.append((score, chunk))
 
     scored.sort(key=lambda x: x[0], reverse=True)
     return [

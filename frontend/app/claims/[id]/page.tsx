@@ -1,21 +1,39 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { getClaim } from "@/lib/api";
+import { useRef } from "react";
+import { getClaim, retryClaimAdjudication } from "@/lib/api";
+
+const MAX_POLL_ATTEMPTS = 30; // ~45s at 1.5s interval
 
 export default function ClaimStatusPage() {
   const params = useParams();
   const claimId = params.id as string;
+  const queryClient = useQueryClient();
+  const pollCountRef = useRef(0);
 
   const { data, error, isLoading, isFetching } = useQuery({
     queryKey: ["claim", claimId],
-    queryFn: () => getClaim(claimId),
+    queryFn: async () => {
+      pollCountRef.current += 1;
+      return getClaim(claimId);
+    },
     refetchInterval: (query) => {
       const status = query.state.data?.status;
-      if (status === "PENDING" || status === "PROCESSING") return 1500;
+      if ((status === "PENDING" || status === "PROCESSING") && pollCountRef.current < MAX_POLL_ATTEMPTS) {
+        return 1500;
+      }
       return false;
+    },
+  });
+
+  const retryMutation = useMutation({
+    mutationFn: () => retryClaimAdjudication(claimId),
+    onSuccess: () => {
+      pollCountRef.current = 0;
+      queryClient.invalidateQueries({ queryKey: ["claim", claimId] });
     },
   });
 
@@ -55,7 +73,7 @@ export default function ClaimStatusPage() {
         systemInfo.includes("Quota exceeded") ||
         systemInfo.includes("429")
       ) {
-        systemInfo = "Gemini API Quota Exceeded (429 Rate Limit). The system successfully fell back to the local deterministic rule engine.";
+        systemInfo = "LLM API Rate Limit (429). The system successfully fell back to the local deterministic rule engine.";
       }
     }
 
@@ -77,6 +95,7 @@ export default function ClaimStatusPage() {
   const decision = data.decision?.decision;
   const isProcessing =
     data.status === "PENDING" || data.status === "PROCESSING";
+  const timedOut = isProcessing && pollCountRef.current >= MAX_POLL_ATTEMPTS;
 
   return (
     <div className="card">
@@ -101,11 +120,31 @@ export default function ClaimStatusPage() {
         {data.claim_amount}
       </p>
 
-      {isProcessing && (
+      {isProcessing && !timedOut && (
         <p className="muted">
           <span className="spinner" />
           Adjudication in progress… this page updates automatically.
         </p>
+      )}
+
+      {(timedOut || data.status === "FAILED") && (
+        <div style={{ margin: "12px 0" }}>
+          {timedOut && (
+            <p className="error">
+              Adjudication is taking longer than expected (server may have restarted).
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => retryMutation.mutate()}
+            disabled={retryMutation.isPending}
+          >
+            {retryMutation.isPending ? "Retrying…" : "Retry Adjudication"}
+          </button>
+          {retryMutation.error && (
+            <p className="error">{String(retryMutation.error)}</p>
+          )}
+        </div>
       )}
 
       {data.decision && (

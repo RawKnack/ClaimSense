@@ -62,10 +62,11 @@ def process_claim(claim_id: str) -> dict:
 
     except Exception as exc:
         logger.exception("Failed processing claim %s", claim_id)
+        db.rollback()
 
         claim = db.query(Claim).filter(Claim.id == UUID(claim_id)).first()
 
-        if claim and claim.status == ClaimStatus.PROCESSING:
+        if claim and claim.status in (ClaimStatus.PENDING, ClaimStatus.PROCESSING):
             claim.status = ClaimStatus.FAILED
             claim.error_message = str(exc)
             db.commit()

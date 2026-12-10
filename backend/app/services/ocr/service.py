@@ -32,17 +32,17 @@ def _extract_pdf_text_direct(path: Path) -> list[dict] | None:
     """
     try:
         import fitz
-        doc = fitz.open(str(path))
-        pages = []
-        all_empty = True
-        for page in doc:
-            text = page.get_text("text").strip()
-            if text and len(text.split()) >= 5:
-                all_empty = False
-            pages.append({"text": text, "confidence": 0.99, "engine": "pdf_text"})
-        if all_empty:
-            return None  # Scanned PDF – fall through to image OCR
-        return pages
+        with fitz.open(str(path)) as doc:
+            pages = []
+            all_empty = True
+            for page in doc:
+                text = page.get_text("text").strip()
+                if text and len(text.split()) >= 5:
+                    all_empty = False
+                pages.append({"text": text, "confidence": 0.99, "engine": "pdf_text"})
+            if all_empty:
+                return None  # Scanned PDF – fall through to image OCR
+            return pages
     except Exception as exc:
         logger.warning("Direct PDF text extraction failed (%s): %s", path, exc)
         return None
@@ -58,17 +58,17 @@ def _load_image(path: Path) -> Any:
             import fitz
             import cv2
 
-            doc = fitz.open(str(path))
-            pages = []
-            for page in doc:
-                pix = page.get_pixmap(dpi=120)
-                img_data = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.h, pix.w, pix.n)
-                if pix.n == 4:
-                    img_bgr = cv2.cvtColor(img_data, cv2.COLOR_RGBA2BGR)
-                else:
-                    img_bgr = cv2.cvtColor(img_data, cv2.COLOR_RGB2BGR)
-                pages.append(_resize_image_for_fast_ocr(img_bgr))
-            return pages
+            with fitz.open(str(path)) as doc:
+                pages = []
+                for page in doc:
+                    pix = page.get_pixmap(dpi=120)
+                    img_data = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.h, pix.w, pix.n)
+                    if pix.n == 4:
+                        img_bgr = cv2.cvtColor(img_data, cv2.COLOR_RGBA2BGR)
+                    else:
+                        img_bgr = cv2.cvtColor(img_data, cv2.COLOR_RGB2BGR)
+                    pages.append(_resize_image_for_fast_ocr(img_bgr))
+                return pages
         except Exception as exc:
             logger.warning("PDF conversion with PyMuPDF failed (%s): %s", path, exc)
             raise
